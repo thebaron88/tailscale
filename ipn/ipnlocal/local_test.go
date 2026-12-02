@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -567,7 +568,7 @@ func TestLoadCachedNetMap(t *testing.T) {
 			Name: "example.ts.net",
 			User: tailcfg.UserID(1),
 			Addresses: []netip.Prefix{
-				netip.MustParsePrefix("100.2.3.4/32"),
+				netip.MustParsePrefix("100.64.3.4/32"),
 			},
 			CapMap: tailcfg.NodeCapMap{nodecap.CacheNetworkMaps: nil},
 		}).View(),
@@ -587,7 +588,7 @@ func TestLoadCachedNetMap(t *testing.T) {
 				User:         tailcfg.UserID(1),
 				Key:          makeNodeKeyFromID(601),
 				Addresses: []netip.Prefix{
-					netip.MustParsePrefix("100.2.3.5/32"),
+					netip.MustParsePrefix("100.64.3.5/32"),
 				},
 			}).View(),
 			(&tailcfg.Node{
@@ -598,7 +599,7 @@ func TestLoadCachedNetMap(t *testing.T) {
 				User:         tailcfg.UserID(1),
 				Key:          makeNodeKeyFromID(602),
 				Addresses: []netip.Prefix{
-					netip.MustParsePrefix("100.2.3.6/32"),
+					netip.MustParsePrefix("100.64.3.6/32"),
 				},
 			}).View(),
 		},
@@ -634,6 +635,14 @@ func TestLoadCachedNetMap(t *testing.T) {
 	}
 	t.Cleanup(clb.Shutdown)
 	clb.SetVarRoot(varRoot)
+	cachedController := netip.MustParseAddrPort("100.64.3.5:443")
+	errDialed := errors.New("dialed cached controller through netstack")
+	clb.Dialer().NetstackDialTCP = func(_ context.Context, dst netip.AddrPort) (net.Conn, error) {
+		if dst != cachedController {
+			return nil, fmt.Errorf("unexpected netstack address %v", dst)
+		}
+		return nil, errDialed
+	}
 
 	pm := must.Get(newProfileManager(new(mem.Store), logf, health.NewTracker(sys.Bus.Get())))
 	pm.currentProfile = (&ipn.LoginProfile{ID: "id0"}).View()
@@ -658,6 +667,17 @@ func TestLoadCachedNetMap(t *testing.T) {
 	// Check that the controlknobs got updated from the cached map.
 	if !sys.ControlKnobs().CacheNetworkMaps.Load() {
 		t.Error("Control knobs were not properly updated from the cache")
+	}
+
+	if runtime.GOOS == "linux" || runtime.GOOS == "android" {
+		dial := clb.controlDialer("https://control.example.com")
+		if _, err := dial(t.Context(), "tcp", cachedController.String()); !errors.Is(err, errDialed) {
+			t.Errorf("dialing cached controller: %v, want %v", err, errDialed)
+		}
+		unknown := "100.64.3.7:443"
+		if _, err := dial(t.Context(), "tcp", unknown); err == nil || !strings.Contains(err.Error(), "no tailnet peer") {
+			t.Errorf("dialing unknown peer: %v, want no tailnet peer error", err)
+		}
 	}
 }
 
