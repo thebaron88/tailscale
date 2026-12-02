@@ -2,8 +2,10 @@ module github.com/tailscale/tailscale-android
 
 go 1.27.4
 
+replace tailscale.com => github.com/thebaron88/tailscale v0.0.0-20261202162237-dc4355d8057c
+
 require (
-	github.com/tailscale/wireguard-go v0.0.0-20261121000637-a8c4fbf26d6c
+	github.com/tailscale/wireguard-go v0.0.0-20261125191149-d74d4ff62061
 	golang.org/x/mobile v0.0.0-20240806205939-81131f6468ab
 	golang.org/x/net v0.62.0
 	tailscale.com v1.107.0-pre.0.20261124123425-6dce0b211825
@@ -90,5 +92,5 @@ require (
 	golang.org/x/tools v0.52.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	golang.zx2c4.com/wireguard/windows v1.0.1 // indirect
-	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e // indirect
+	gvisor.dev/gvisor v0.0.0-20261129202619-2c60c87d5cf0 // indirect
 )

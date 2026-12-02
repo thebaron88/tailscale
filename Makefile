@@ -22,10 +22,7 @@ export TS_USE_TOOLCHAIN=1
 
 # If set, additional comma-separated build tags passed to the libtailscale Go
 # build to control feature selection.
-#
-# As of 2026-04-15, we disable netmap caching on Android until we have UI
-# affordances for debugging it.
-GOMOBILE_BUILD_TAGS := ts_omit_cachenetmap
+GOMOBILE_BUILD_TAGS ?=
 
 # GOMOBILE_TARGET is the gomobile bind -target value. The default builds
 # libtailscale for all Android ABIs. CI jobs that only run the APK on an
