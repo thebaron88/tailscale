@@ -63,6 +63,7 @@ import (
 	"tailscale.com/net/netmon"
 	"tailscale.com/net/netns"
 	"tailscale.com/net/netutil"
+	"tailscale.com/net/netx"
 	"tailscale.com/net/packet"
 	"tailscale.com/net/routemanager"
 	"tailscale.com/net/traffic"
@@ -3478,6 +3479,7 @@ func (b *LocalBackend) startLocked(opts ipn.Options) error {
 		Pinger:               b,
 		PopBrowserURL:        b.tellClientToBrowseToURL,
 		Dialer:               b.Dialer(),
+		ControlDial:          b.controlDialer(serverURL),
 		Observer:             b,
 		C2NHandler:           c2nHandler,
 		DialPlan:             &b.dialPlan, // pointer because it can't be copied
@@ -6676,6 +6678,29 @@ func (b *LocalBackend) TryFlushLogs() bool {
 	}
 	b.logFlushFunc()
 	return true
+}
+
+// controlDialer enables split-DNS coordination for custom control servers on
+// clients whose network stack supports dialing a peer from the daemon.
+func (b *LocalBackend) controlDialer(serverURL string) netx.DialFunc {
+	d := b.Dialer()
+	if d.NetstackDialTCP == nil || (runtime.GOOS != "linux" && runtime.GOOS != "android") || serverURL == ipn.DefaultControlURL {
+		return nil
+	}
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		dst, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return nil, err
+		}
+		if !tsaddr.IsTailscaleIP(dst.Addr()) {
+			return d.SystemDial(ctx, network, address)
+		}
+		peer, ok := b.PeerForIP(dst.Addr())
+		if !ok || peer.IsSelf || !slices.Contains(peer.Node.Addresses().AsSlice(), netip.PrefixFrom(dst.Addr(), dst.Addr().BitLen())) {
+			return nil, fmt.Errorf("no tailnet peer for control server at %v", dst)
+		}
+		return d.NetstackDialTCP(ctx, dst)
+	}
 }
 
 // TailscaleVarRoot returns the root directory of Tailscale's writable

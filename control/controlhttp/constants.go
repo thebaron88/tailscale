@@ -70,6 +70,9 @@ type Dialer struct {
 	// If not specified, this defaults to net.Dialer.DialContext.
 	Dialer netx.DialFunc
 
+	// DisableProxy connects directly instead of using a system HTTP proxy.
+	DisableProxy bool
+
 	// DNSCache is the caching Resolver used by this Dialer.
 	//
 	// If not specified, a new Resolver is created per attempt.

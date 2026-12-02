@@ -143,6 +143,9 @@ type Resolver struct {
 	// If zero, a default (currently 10 minutes) is used.
 	TTL time.Duration
 
+	// DisableCache skips in-memory and on-disk caching for this resolver.
+	DisableCache bool
+
 	// UseLastGood controls whether a cached entry older than TTL is used
 	// if a refresh fails.
 	UseLastGood bool
@@ -385,7 +388,7 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
 			}
 		}
 	}
-	if buildfeatures.HasDNSResolveCache && (err != nil || len(ips) == 0) {
+	if buildfeatures.HasDNSResolveCache && !r.DisableCache && (err != nil || len(ips) == 0) {
 		if f, ok := HookLookupDiskCache.GetOk(); ok {
 			if cached, ok := f(host); ok {
 				r.dlogf("resolving %q from disk cache after error", host)
@@ -441,7 +444,9 @@ func (r *Resolver) lookupIP(ctx context.Context, host string) (ip, ip6 netip.Add
 			}
 		}
 	}
-	r.addIPCache(host, src, ip, ip6, ips, r.ttl())
+	if !r.DisableCache {
+		r.addIPCache(host, src, ip, ip6, ips, r.ttl())
+	}
 	return ip, ip6, ips, nil
 }
 

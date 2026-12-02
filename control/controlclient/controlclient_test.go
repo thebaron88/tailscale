@@ -272,13 +272,17 @@ func TestDirectProxyManual(t *testing.T) {
 	t.Logf("URL: %q", url)
 }
 
-func TestHTTPSNoProxy(t *testing.T) { testHTTPS(t, false) }
+func TestHTTPSNoProxy(t *testing.T) { testHTTPS(t, false, false) }
 
 // TestTLSWithProxy verifies we can connect to the control plane via
 // an HTTPS proxy.
-func TestHTTPSWithProxy(t *testing.T) { testHTTPS(t, true) }
+func TestHTTPSWithProxy(t *testing.T) { testHTTPS(t, true, false) }
 
-func testHTTPS(t *testing.T, withProxy bool) {
+// TestHTTPSWithControlDial verifies the key lookup and Noise handshake both
+// use the custom dialer.
+func TestHTTPSWithControlDial(t *testing.T) { testHTTPS(t, false, true) }
+
+func testHTTPS(t *testing.T, withProxy, withControlDial bool) {
 	bakedroots.ResetForTest(t, tlstest.TestRootCA())
 
 	bus := eventbustest.NewBus(t)
@@ -315,7 +319,7 @@ func testHTTPS(t *testing.T, withProxy bool) {
 	dialer := &tsdial.Dialer{}
 	dialer.SetNetMon(netmon.NewStatic())
 	dialer.SetBus(bus)
-	dialer.SetSystemDialerForTest(func(ctx context.Context, network, addr string) (net.Conn, error) {
+	testDial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("SplitHostPort(%q): %v", addr, err)
@@ -328,7 +332,14 @@ func testHTTPS(t *testing.T, withProxy bool) {
 			return d.DialContext(ctx, network, proxyLn.Addr().String())
 		}
 		return nil, fmt.Errorf("unexpected dial to %q", addr)
-	})
+	}
+	dialer.SetSystemDialer(testDial)
+	if withControlDial {
+		dialer.SetSystemDialer(func(_ context.Context, _, addr string) (net.Conn, error) {
+			t.Errorf("unexpected system dial to %q", addr)
+			return nil, fmt.Errorf("unexpected system dial to %q", addr)
+		})
+	}
 
 	opts := Options{
 		Persist: persist.Persist{},
@@ -349,6 +360,9 @@ func testHTTPS(t *testing.T, withProxy bool) {
 		},
 		Dialer: dialer,
 		Bus:    bus,
+	}
+	if withControlDial {
+		opts.ControlDial = testDial
 	}
 	d, err := NewDirect(opts)
 	if err != nil {

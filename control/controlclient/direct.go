@@ -96,7 +96,8 @@ type Direct struct {
 	closedCtx         context.Context     // alive until Direct.Close is called
 	closeCtx          context.CancelFunc  // cancels closedCtx
 
-	dialPlan ControlDialPlanner // can be nil
+	dialPlan    ControlDialPlanner // can be nil
+	controlDial netx.DialFunc      // optional split-DNS control transport
 
 	mu              syncs.Mutex       // mutex guards the following fields
 	serverLegacyKey key.MachinePublic // original ("legacy") nacl crypto_box-based public key; only used for signRegisterRequest on Windows now
@@ -181,6 +182,11 @@ type Options struct {
 	// If we receive a new DialPlan from the server, this value will be
 	// updated.
 	DialPlan ControlDialPlanner
+
+	// ControlDial optionally selects the transport for each resolved control
+	// server address. When set, the control URL is resolved afresh and
+	// proxy and server-supplied dial plans are bypassed.
+	ControlDial netx.DialFunc
 
 	// Shutdown is an optional function that will be called before client shutdown is
 	// attempted. It is used to allow the client to clean up any resources or complete any
@@ -330,6 +336,11 @@ func NewDirect(opts Options) (*Direct, error) {
 		Logf:             opts.Logf,
 	}
 
+	if opts.ControlDial != nil {
+		// The answer can change between the LAN and the public DNS view.
+		dnsCache = &dnscache.Resolver{DisableCache: true, Logf: opts.Logf}
+	}
+
 	httpc := opts.HTTPTestClient
 	if httpc == nil && runtime.GOOS == "js" {
 		// In js/wasm, net/http.Transport (as of Go 1.18) will
@@ -341,7 +352,9 @@ func NewDirect(opts Options) (*Direct, error) {
 	var interceptedDial *atomic.Bool
 	if httpc == nil {
 		tr := netutil.NewDefaultTransport()
-		if buildfeatures.HasUseProxy {
+		if opts.ControlDial != nil {
+			tr.Proxy = nil
+		} else if buildfeatures.HasUseProxy {
 			tr.Proxy = feature.HookProxyFromEnvironment.GetOrNil()
 			if f, ok := feature.HookProxySetTransportGetProxyConnectHeader.GetOk(); ok {
 				f(tr)
@@ -354,8 +367,11 @@ func NewDirect(opts Options) (*Direct, error) {
 			tr.TLSClientConfig.RootCAs = opts.ExtraRootCAs
 		}
 		tr.TLSClientConfig = tlsdial.Config(opts.HealthTracker, tr.TLSClientConfig)
-		var dialFunc netx.DialFunc
-		dialFunc, interceptedDial = makeScreenTimeDetectingDialFunc(opts.Dialer.SystemDial)
+		dialFunc := opts.ControlDial
+		if dialFunc == nil {
+			dialFunc = opts.Dialer.SystemDial
+		}
+		dialFunc, interceptedDial = makeScreenTimeDetectingDialFunc(dialFunc)
 		tr.DialContext = dnscache.Dialer(dialFunc, dnsCache)
 		tr.DialTLSContext = dnscache.TLSDialer(dialFunc, dnsCache, tr.TLSClientConfig)
 		tr.ForceAttemptHTTP2 = true
@@ -389,6 +405,7 @@ func NewDirect(opts Options) (*Direct, error) {
 		dialer:            opts.Dialer,
 		dnsCache:          dnsCache,
 		dialPlan:          opts.DialPlan,
+		controlDial:       opts.ControlDial,
 	}
 	c.discoPubKey = opts.DiscoPublicKey
 	c.closedCtx, c.closeCtx = context.WithCancel(context.Background())
@@ -1740,6 +1757,7 @@ func (c *Direct) getNoiseClient() (*ts2021.Client, error) {
 			ServerPubKey:  serverNoiseKey,
 			ServerURL:     c.serverURL,
 			Dialer:        c.dialer,
+			ControlDial:   c.controlDial,
 			DNSCache:      c.dnsCache,
 			Logf:          c.logf,
 			NetMon:        c.netMon,

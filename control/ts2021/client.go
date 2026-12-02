@@ -24,6 +24,7 @@ import (
 	"tailscale.com/health"
 	"tailscale.com/net/dnscache"
 	"tailscale.com/net/netmon"
+	"tailscale.com/net/netx"
 	"tailscale.com/net/tsdial"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tstime"
@@ -67,8 +68,12 @@ type ClientOpts struct {
 	// It is of the form https://<host>:<port> (no trailing slash).
 	ServerPubKey key.MachinePublic
 
-	// Dialer's SystemDial function is used to connect to the server.
+	// Dialer's SystemDial function is used when ControlDial is nil.
 	Dialer *tsdial.Dialer
+
+	// ControlDial optionally routes resolved control addresses. In this mode,
+	// DNS selects the destination directly, without proxies or a dial plan.
+	ControlDial netx.DialFunc
 
 	// Optional fields follow
 
@@ -225,7 +230,7 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 	}
 
 	var dialPlan *tailcfg.ControlDialPlan
-	if nc.opts.DialPlan != nil {
+	if nc.opts.ControlDial == nil && nc.opts.DialPlan != nil {
 		dialPlan = nc.opts.DialPlan()
 	}
 
@@ -263,6 +268,10 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	dial := nc.opts.ControlDial
+	if dial == nil {
+		dial = nc.opts.Dialer.SystemDial
+	}
 	chd := &controlhttp.Dialer{
 		Hostname:        nc.host,
 		HTTPPort:        nc.httpPort,
@@ -270,7 +279,8 @@ func (nc *Client) dial(ctx context.Context) (*Conn, error) {
 		MachineKey:      nc.opts.PrivKey,
 		ControlKey:      nc.opts.ServerPubKey,
 		ProtocolVersion: cmp.Or(nc.opts.ProtocolVersion, uint16(tailcfg.CurrentCapabilityVersion)),
-		Dialer:          nc.opts.Dialer.SystemDial,
+		Dialer:          dial,
+		DisableProxy:    nc.opts.ControlDial != nil,
 		DNSCache:        nc.opts.DNSCache,
 		DialPlan:        dialPlan,
 		Logf:            nc.logf,

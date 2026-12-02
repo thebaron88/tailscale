@@ -45,6 +45,24 @@ func TestDialer(t *testing.T) {
 	c.Close()
 }
 
+func TestResolverWithoutCache(t *testing.T) {
+	answer := netip.MustParseAddr("100.100.123.45")
+	r := &Resolver{
+		DisableCache: true,
+		LookupIPForTest: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{answer}, nil
+		},
+	}
+
+	for _, want := range []netip.Addr{answer, netip.MustParseAddr("192.168.1.20")} {
+		answer = want
+		got, _, _, err := r.LookupIP(t.Context(), "control.example.com")
+		if err != nil || got != want {
+			t.Fatalf("LookupIP = %v, %v; want %v, nil", got, err, want)
+		}
+	}
+}
+
 func TestDialCall_DNSWasTrustworthy(t *testing.T) {
 	type step struct {
 		ip  netip.Addr // IP we pretended to dial

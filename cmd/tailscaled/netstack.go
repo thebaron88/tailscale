@@ -10,6 +10,7 @@ import (
 	"expvar"
 	"net"
 	"net/netip"
+	"runtime"
 
 	"tailscale.com/tsd"
 	"tailscale.com/types/logger"
@@ -44,17 +45,13 @@ func newNetstack(logf logger.Logf, sys *tsd.System, onlyNetstack bool) (tsd.Nets
 
 	dialer := sys.Dialer.Get() // must be set by caller already
 
+	if runtime.GOOS == "linux" {
+		ns.CheckLocalTransportEndpoints = !onlyNetstack
+	}
+	if onlyNetstack || runtime.GOOS == "linux" {
+		dialer.NetstackDialTCP = ns.DialTCP
+	}
 	if onlyNetstack {
-		dialer.NetstackDialTCP = func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
-			// Note: don't just return ns.DialContextTCP or we'll return
-			// *gonet.TCPConn(nil) instead of a nil interface which trips up
-			// callers.
-			tcpConn, err := ns.DialContextTCP(ctx, dst)
-			if err != nil {
-				return nil, err
-			}
-			return tcpConn, nil
-		}
 		dialer.NetstackDialUDP = func(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
 			// Note: don't just return ns.DialContextUDP or we'll return
 			// *gonet.UDPConn(nil) instead of a nil interface which trips up

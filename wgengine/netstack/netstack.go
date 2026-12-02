@@ -990,6 +990,15 @@ func (ns *Impl) handleLocalPackets(p *packet.Parsed, t *tstun.Wrapper, gro *gro.
 	return filter.DropSilently, gro
 }
 
+// DialTCP is DialContextTCP with a net.Conn result, suitable for tsdial.
+func (ns *Impl) DialTCP(ctx context.Context, dst netip.AddrPort) (net.Conn, error) {
+	conn, err := ns.DialContextTCP(ctx, dst)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
 func (ns *Impl) DialContextTCP(ctx context.Context, ipp netip.AddrPort) (*gonet.TCPConn, error) {
 	remoteAddress := tcpip.FullAddress{
 		NIC:  nicID,
